@@ -18,6 +18,8 @@ Cron (`crontab -e`), checks every hour:
 0 * * * * /data/data/com.termux/files/usr/bin/bash $HOME/phone-sftp-backup/backup.sh >> $HOME/backup.log 2>&1
 ```
 
+While uploading, it prints one `[sent/total] file` line per file.
+
 It exits silently without Wi-Fi, if already done today, or if already running.
 
 ## On the server

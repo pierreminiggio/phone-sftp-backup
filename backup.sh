@@ -208,6 +208,8 @@ if [ -n "$resume" ]; then
   ' "$work/dirs" "$work/plan" "$work/current.tsv" "$work/sizes" >"$work/sent"
 fi
 
+# progress: files to send, in batch order
+: >"$work/progress"
 {
   if [ -n "$resume" ]; then mk=-mkdir; else mk=mkdir; echo "mkdir $(q "$partial")"; fi
   # plan.tsv goes first: it is what makes this upload resumable
@@ -227,6 +229,7 @@ fi
   ' "$work/sent" "$work/manifest.tsv" "$work/upload" |
     while IFS=$'\t' read -r verb local_path backup_path; do
       echo "$verb $(q "$local_path") $(q "$partial/$backup_path")"
+      echo "$backup_path" >>"$work/progress"
     done
   for f in files.json deleted.json manifest.tsv; do
     echo "put $(q "$work/$f") $(q "$partial/$f")"
@@ -234,7 +237,18 @@ fi
   echo "rename $(q "$partial") $(q "$final")"
   echo "-rm $(q "$final/plan.tsv")"
 } >"$work/upload.batch"
-run_sftp "$work/upload.batch" >/dev/null
+total=$(wc -l <"$work/progress")
+echo "$snapshot: ${resume:+resuming, }$total files to send"
+
+# sftp echoes each command before running it: turn that into a progress line
+run_sftp "$work/upload.batch" 2>&1 |
+  TOTAL=$total awk '
+    FILENAME == ARGV[1] { name[FNR] = $0; next }
+    /^sftp> (re)?put / { n = puts++; if (n >= 1 && n <= ENVIRON["TOTAL"]) { print "[" n "/" ENVIRON["TOTAL"] "] " name[n]; fflush() } next }
+    /^sftp> / { next }
+    /^remote mkdir .*: Failure\r?$/ { next } # the folder already exists
+    { print | "cat >&2" }
+  ' "$work/progress" -
 
 echo "$today" >"$STATE_DIR/last_success"
 echo "$snapshot: $(wc -l <"$work/upload") uploaded, $(wc -l <"$work/unchanged") unchanged, $(wc -l <"$work/deleted") deleted"

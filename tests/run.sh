@@ -146,6 +146,10 @@ echo added-since >"$TMP/sd card/e.jpg"
 mkdir -p "$TMP/state/work.leftover"
 
 check "next run succeeds" run
+check "resume hides harmless mkdir failures" eval '! grep -q "remote mkdir" "$TMP/log"'
+check "says it is resuming" has "$TMP/log" "resuming"
+check "shows progress for each file" eval 'grep -q "^\[1/[0-9]*\] " "$TMP/log" && has "$TMP/log" "] sd/e.jpg"'
+check "progress is not the raw sftp echo" eval '! grep -q "^sftp>" "$TMP/log"'
 R=$(last)
 check "resumes the same snapshot" test "$R" = "${P%.partial}"
 check "no partial left" test ! -e "$P"
