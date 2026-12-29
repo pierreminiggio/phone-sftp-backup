@@ -4,23 +4,7 @@ Incremental backup of an Android phone to an SFTP server, from Termux.
 
 ## Install
 
-```bash
-pkg install git openssh iproute2
-termux-setup-storage
-git clone <your-repo-url> ~/phone-sftp-backup
-cd ~/phone-sftp-backup
-cp config/sources.conf.example config/sources.conf
-cp config/sftp.conf.example config/sftp.conf
-```
-
-Edit both `.conf` files. Remove the sources whose folder does not exist.
-
-Create a key and copy it to the server (this also records the server's host key):
-
-```bash
-ssh-keygen -t ed25519 -N "" -f ~/.ssh/backup
-ssh-copy-id -i ~/.ssh/backup -p 22 user@server
-```
+See [INSTALL.md](INSTALL.md) for the phone and server setup.
 
 ## Run
 

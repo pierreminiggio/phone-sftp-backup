@@ -1,0 +1,112 @@
+# Installation
+
+Do the steps in order. Replace `SERVER` with your server's address.
+
+## 1. Phone: apps and Android settings
+
+Install from GitHub (all from the same source): Termux and Termux:Boot
+(github.com/termux/termux-app/releases, github.com/termux/termux-boot/releases).
+
+For both apps (Xiaomi): enable **Autostart**, set battery saver to **No restrictions**.
+Open Termux:Boot once.
+
+## 2. Phone: packages, storage, key
+
+```bash
+pkg update && pkg upgrade
+pkg install git openssh iproute2 cronie termux-services
+termux-setup-storage
+ls ~/.ssh/backup.pub || ssh-keygen -t ed25519 -N "" -f ~/.ssh/backup
+cat ~/.ssh/backup.pub
+```
+
+Keep the last line of output: it is the public key, needed on the server.
+
+## 3. Server (CentOS), as root
+
+```bash
+useradd -m backup
+install -d -m 700 -o backup -g backup /home/backup/.ssh
+vi /home/backup/.ssh/authorized_keys
+```
+
+Add one line: the options below, a space, then the public key.
+
+```
+restrict,command="internal-sftp" ssh-ed25519 AAAA... 
+```
+
+This key can only transfer files, not open a shell. Then:
+
+```bash
+chown backup:backup /home/backup/.ssh/authorized_keys
+chmod 600 /home/backup/.ssh/authorized_keys
+restorecon -R /home/backup/.ssh   # SELinux
+grep -Ei '^(AllowUsers|AllowGroups)' /etc/ssh/sshd_config
+df -h /home
+```
+
+If `grep` prints a line, add `backup` (or its group) to it and run `systemctl reload sshd`.
+Check that `df` shows enough free space for your photos and videos.
+
+## 4. Phone: test the connection
+
+```bash
+sftp -i ~/.ssh/backup -P 22 backup@SERVER
+```
+
+Answer `yes` to trust the server (required once), then type `exit`.
+
+## 5. Phone: get the project and configure it
+
+```bash
+git clone <your-repo-url> ~/phone-sftp-backup
+cd ~/phone-sftp-backup
+cp config/sources.conf.example config/sources.conf
+cp config/sftp.conf.example config/sftp.conf
+nano config/sftp.conf      # set host=SERVER, user=backup
+nano config/sources.conf   # keep only folders that exist
+```
+
+For a private repository, `git clone` needs credentials: an access token over HTTPS,
+or an SSH key registered with your Git host.
+
+First backup, on Wi-Fi and plugged in:
+
+```bash
+termux-wake-lock
+bash backup.sh
+```
+
+## 6. Phone: run it automatically
+
+```bash
+mkdir -p ~/.termux/boot
+cat > ~/.termux/boot/start-cron <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+termux-wake-lock
+. /data/data/com.termux/files/usr/etc/profile
+EOF
+chmod +x ~/.termux/boot/start-cron
+```
+
+Close Termux completely (**Exit** in its notification), reopen it, then:
+
+```bash
+sv-enable crond
+crontab -e
+```
+
+Add:
+
+```
+0 * * * * /data/data/com.termux/files/usr/bin/bash $HOME/phone-sftp-backup/backup.sh >> $HOME/backup.log 2>&1
+```
+
+Reboot and unlock the phone. Check later with `cat ~/backup.log`.
+
+## Update
+
+```bash
+cd ~/phone-sftp-backup && git pull
+```
