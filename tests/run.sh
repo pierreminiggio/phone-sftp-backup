@@ -107,4 +107,57 @@ echo 999999999 >"$TMP/state/lock/pid"
 check "stale lock run succeeds" run
 check "stale lock is taken over" test "$(snapshots | wc -l)" -gt "$before"
 
+# --- Resuming an interrupted upload -----------------------------------------
+# sftp wrapper: FAIL_AFTER=n drops the "connection" after the n-th put
+cat >"$TMP/flaky-sftp" <<'F'
+#!/usr/bin/env bash
+args=("$@")
+for ((i = 0; i < $#; i++)); do [ "${args[i]}" = -b ] && b=$((i + 1)); done
+batch=${args[b]}
+if [ -n "${FAIL_AFTER:-}" ] && grep -q '^put ' "$batch"; then
+  awk -v n="$FAIL_AFTER" '{ print } /^(re)?put / && ++c == n { exit }' "$batch" >"$batch.cut"
+  args[b]=$batch.cut
+  sftp "${args[@]}"
+  exit 255
+fi
+cp "$batch" "$LAST_BATCH.$(basename "$batch")"
+exec sftp "${args[@]}"
+F
+chmod +x "$TMP/flaky-sftp"
+export SFTP_BIN="$TMP/flaky-sftp" LAST_BATCH="$TMP/last"
+
+rm -rf "$TMP/remote/backups" "$TMP/internal" "$TMP/sd card"
+mkdir -p "$TMP/internal/été [1]" "$TMP/sd card"
+echo done-before-drop >"$TMP/internal/été [1]/à * b.jpg"
+echo 0123456789 >"$TMP/internal/big.mp4"
+echo will-change >"$TMP/sd card/c.jpg"
+echo never-sent >"$TMP/sd card/d.jpg"
+
+export FAIL_AFTER=4 # plan.tsv + 3 files
+check "dropped connection makes the run fail" eval '! run'
+unset FAIL_AFTER
+P=$(last)
+check "leaves a partial snapshot" eval '[[ $P == *.partial ]]'
+
+# big.mp4 was cut mid-transfer: a different prefix proves we append to it
+big=$(find "$P" -name big.mp4); printf 'XXXX' >"$big"
+echo changed-since >"$TMP/sd card/c.jpg"
+echo added-since >"$TMP/sd card/e.jpg"
+mkdir -p "$TMP/state/work.leftover"
+
+check "next run succeeds" run
+R=$(last)
+check "resumes the same snapshot" test "$R" = "${P%.partial}"
+check "no partial left" test ! -e "$P"
+check "does not resend a complete file" eval '[ -f "$LAST_BATCH.upload.batch" ] && ! grep -qF "b.jpg" "$LAST_BATCH.upload.batch"'
+check "continues a cut file" test "$(cat "$R/camera/big.mp4")" = "XXXX456789"
+check "resends a file edited since" cmp -s "$TMP/sd card/c.jpg" "$R/sd/c.jpg"
+check "sends the remaining files" test -f "$R/sd/d.jpg"
+check "includes files added since" test -f "$R/sd/e.jpg"
+check "final snapshot has no plan.tsv" test ! -e "$R/plan.tsv"
+check "removes leftover work folders" test ! -e "$TMP/state/work.leftover"
+check "run after a resume starts a new snapshot" run
+check "new snapshot" test "$(last)" != "$R"
+check "resumed files are remembered" has "$(last)/files.json" "big.mp4"
+
 exit $FAILED

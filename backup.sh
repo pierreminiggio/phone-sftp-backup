@@ -68,6 +68,7 @@ if ! mkdir "$lock" 2>/dev/null; then
   mkdir "$lock"
 fi
 echo $$ >"$lock/pid"
+rm -rf "$STATE_DIR"/work.* # left by a killed run
 work=$(mktemp -d "$STATE_DIR/work.XXXXXX")
 trap 'rm -rf "$work" "$lock"' EXIT
 
@@ -91,10 +92,10 @@ q() { local s=${1//\\/\\\\}; printf '"%s"' "${s//\"/\\\"}"; }
 run_sftp() { # batch file
   local opts=(-q -b "$1")
   if [ -n "${SFTP_DIRECT_SERVER:-}" ]; then # used by the tests
-    sftp "${opts[@]}" -D "$SFTP_DIRECT_SERVER"
+    "${SFTP_BIN:-sftp}" "${opts[@]}" -D "$SFTP_DIRECT_SERVER"
   else
     [ -n "$identity_file" ] && opts+=(-i "$identity_file")
-    sftp "${opts[@]}" -o Port="$port" -o ConnectTimeout=20 \
+    "${SFTP_BIN:-sftp}" "${opts[@]}" -o Port="$port" -o ConnectTimeout=20 \
       -o ServerAliveInterval=15 "$user@$host"
   fi
 }
@@ -115,12 +116,19 @@ mkdir_parents() { # path: prints a mkdir for each level, ignoring existing ones
 {
   mkdir_parents "$remote_dir"
   echo "-ls -1 $(q "$remote_dir")/*/manifest.tsv"
+  echo "-ls -1 $(q "$remote_dir")/*/plan.tsv"
 } >"$work/list.batch"
 run_sftp "$work/list.batch" >"$work/list" 2>"$work/list.err" || { cat "$work/list.err" >&2; die "cannot connect"; }
 
-previous=$({ grep -v '^sftp>' "$work/list" || true; } |
-  sed -nE 's#^(.*/)?([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2})/manifest\.tsv *$#\2#p' |
-  sort | tail -n 1)
+newest() { # file name regex: newest snapshot folder holding it
+  { grep -v '^sftp>' "$work/list" || true; } |
+    sed -nE "s#^(.*/)?([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2})$1 *\$#\2#p" |
+    sort | tail -n 1
+}
+previous=$(newest '/manifest\.tsv')
+# An upload newer than the last complete backup was interrupted: resume it
+resume=$(newest '\.partial/plan\.tsv')
+[[ $resume > $previous ]] || resume=''
 
 : >"$work/previous"
 if [ -n "$previous" ]; then
@@ -129,7 +137,7 @@ if [ -n "$previous" ]; then
 fi
 
 # --- Compare --------------------------------------------------------------
-snapshot=$(date +%Y-%m-%d_%H-%M-%S)
+snapshot=${resume:-$(date +%Y-%m-%d_%H-%M-%S)}
 : >"$work/upload"; : >"$work/manifest.tsv"; : >"$work/unchanged"; : >"$work/deleted"
 SNAPSHOT=$snapshot WORK=$work awk -F '\t' -v OFS='\t' '
   BEGIN { w = ENVIRON["WORK"]; now = ENVIRON["SNAPSHOT"] }
@@ -159,21 +167,72 @@ to_json() {
 to_json "$work/unchanged" >"$work/files.json"
 to_json "$work/deleted" >"$work/deleted.json"
 
+awk -F '\t' -v OFS='\t' '{ print $1, $2, "-", $4 }' "$work/current" >"$work/current.tsv"
+
 # --- Upload ---------------------------------------------------------------
 final=$remote_dir/$snapshot
 partial=$final.partial
+# Folders holding the files to upload, parents first
+cut -f2 "$work/upload" | awk '
+  { n = split($0, a, "/"); d = a[1]; for (i = 2; i <= n; i++) { if (!seen[d]++) print d; d = d "/" a[i] } }
+' >"$work/dirs"
+
+# What an interrupted run already sent: "size<TAB>path" for files unchanged since
+: >"$work/sent"
+if [ -n "$resume" ]; then
+  echo "get $(q "$partial/plan.tsv") $(q "$work/plan")" >"$work/get.batch"
+  run_sftp "$work/get.batch" >/dev/null
+  while IFS= read -r dir; do
+    path=$(q "$partial/$dir")
+    echo "-ls -ln ${path}"
+  done <"$work/dirs" >"$work/sizes.batch"
+  run_sftp "$work/sizes.batch" >"$work/sizes" 2>/dev/null
+  SNAPSHOT=$snapshot awk -F '\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { dir[FNR] = $0; next }
+    FILENAME == ARGV[2] { if ($3 == ENVIRON["SNAPSHOT"]) planned[$4] = $1 OFS $2; next }
+    FILENAME == ARGV[3] { current[$4] = $1 OFS $2; next }
+    /^sftp>/ { d++; next }
+    {
+      name = $0; split($0, f, " +")
+      if (f[1] !~ /^-/) next
+      for (i = 1; i <= 8; i++) sub(/^[^ ]+ +/, "", name)
+      sub(/.*\//, "", name)
+      # sftp prints non ASCII bytes as \ooo
+      while (match(name, /\\[0-7][0-7][0-7]/)) {
+        c = substr(name, RSTART + 1, 1) * 64 + substr(name, RSTART + 2, 1) * 8 + substr(name, RSTART + 3, 1)
+        name = substr(name, 1, RSTART - 1) sprintf("%c", c) substr(name, RSTART + 4)
+      }
+      p = dir[d] "/" name
+      if ((p in planned) && planned[p] == current[p]) print f[5], p
+    }
+  ' "$work/dirs" "$work/plan" "$work/current.tsv" "$work/sizes" >"$work/sent"
+fi
+
 {
-  echo "mkdir $(q "$partial")"
-  cut -f2 "$work/upload" | awk '
-    { n = split($0, a, "/"); d = a[1]; for (i = 2; i <= n; i++) { if (!seen[d]++) print d; d = d "/" a[i] } }
-  ' | while IFS= read -r dir; do echo "mkdir $(q "$partial/$dir")"; done
-  while IFS=$'\t' read -r local_path backup_path; do
-    echo "put $(q "$local_path") $(q "$partial/$backup_path")"
-  done <"$work/upload"
+  if [ -n "$resume" ]; then mk=-mkdir; else mk=mkdir; echo "mkdir $(q "$partial")"; fi
+  # plan.tsv goes first: it is what makes this upload resumable
+  echo "put $(q "$work/manifest.tsv") $(q "$partial/plan.tsv")"
+  while IFS= read -r dir; do echo "$mk $(q "$partial/$dir")"; done <"$work/dirs"
+  awk -F '\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { sent[$2] = $1; next }
+    FILENAME == ARGV[2] { size[$4] = $1; next }
+    {
+      verb = "put"
+      if ($2 in sent) {
+        if (sent[$2] + 0 == size[$2] + 0) next
+        if (sent[$2] + 0 < size[$2] + 0) verb = "reput"
+      }
+      print verb, $1, $2
+    }
+  ' "$work/sent" "$work/manifest.tsv" "$work/upload" |
+    while IFS=$'\t' read -r verb local_path backup_path; do
+      echo "$verb $(q "$local_path") $(q "$partial/$backup_path")"
+    done
   for f in files.json deleted.json manifest.tsv; do
     echo "put $(q "$work/$f") $(q "$partial/$f")"
   done
   echo "rename $(q "$partial") $(q "$final")"
+  echo "-rm $(q "$final/plan.tsv")"
 } >"$work/upload.batch"
 run_sftp "$work/upload.batch" >/dev/null
 

@@ -52,7 +52,10 @@ phone-backups/
 - **Do not delete old snapshots**: newer ones refer to files stored in them.
 - Hidden files and folders, and names with control characters, are skipped.
 - Removing a source from the config lists its files as deleted.
-- A `.partial` folder is an interrupted upload. It is ignored and safe to delete.
+- A `.partial` folder is an interrupted upload. The next run resumes it: complete files are
+  skipped, cut files are continued, and edited files are sent again. Deleting it only loses
+  that progress. A file sent before the interruption, then removed from the phone, may stay
+  in the snapshot without being listed.
 
 ## Tests
 
