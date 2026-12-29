@@ -1,6 +1,7 @@
 host=example.com
 port=22
-user=backup
+# One server user per phone: backup-<phone>
+user=backup-redmi10c
 identity_file=~/.ssh/backup
 # Folder on the server receiving the snapshots (relative to the user's home, or absolute)
 remote_dir=phone-backups
