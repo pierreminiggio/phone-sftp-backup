@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Runs backup.sh against a local sftp-server: real SFTP protocol, no network.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+FAILED=0
+
+SERVER=""
+for c in "${PREFIX:-/usr}/libexec/sftp-server" /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server; do
+  [ -x "$c" ] && SERVER=$c && break
+done
+[ -n "$SERVER" ] || { echo "sftp-server not found (install openssh)"; exit 1; }
+
+check() { # description, command...
+  local d=$1; shift
+  if "$@"; then echo "ok   $d"; else echo "FAIL $d"; FAILED=1; fi
+}
+has() { grep -qF -- "$2" "$1"; }
+hasnt() { [ -f "$1" ] && ! grep -qF -- "$2" "$1"; }
+run() {
+  sleep 1 # snapshot names have a one second resolution
+  SFTP_DIRECT_SERVER=$SERVER CONFIG_DIR="$TMP/config" STATE_DIR="$TMP/state" bash "$ROOT/backup.sh" >"$TMP/log" 2>&1
+}
+snapshots() { ls "$TMP/remote/backups" 2>/dev/null | sort; }
+last() { echo "$TMP/remote/backups/$(snapshots | tail -n 1)"; }
+
+mkdir -p "$TMP/config" "$TMP/internal/sub dir" "$TMP/sd card" "$TMP/remote"
+printf 'camera=%s\nsd=%s\n' "$TMP/internal" "$TMP/sd card" >"$TMP/config/sources.conf"
+printf 'host=unused\nuser=unused\nremote_dir=%s\nwifi_only=no\nonce_per_day=no\n' "$TMP/remote/backups" >"$TMP/config/sftp.conf"
+
+echo one >"$TMP/internal/a.jpg"
+echo two >"$TMP/internal/sub dir/it's [1] *.jpg"
+echo three >"$TMP/sd card/say \"hi\".mp4"
+echo hidden >"$TMP/internal/.thumb"
+
+# First backup
+check "first run succeeds" run
+S1=$(last)
+check "uploads a file" test -f "$S1/camera/a.jpg"
+check "keeps sub folders and odd names" test -f "$S1/camera/sub dir/it's [1] *.jpg"
+check "uploads second source" test -f "$S1/sd/say \"hi\".mp4"
+check "skips hidden files" test ! -e "$S1/camera/.thumb"
+check "nothing unchanged yet" hasnt "$S1/files.json" '"path"'
+check "nothing deleted yet" hasnt "$S1/deleted.json" '"path"'
+
+# Second backup: one unchanged, one edited, one deleted, one new
+echo "one edited" >"$TMP/internal/a.jpg"
+rm "$TMP/sd card/say \"hi\".mp4"
+echo four >"$TMP/sd card/new.png"
+check "second run succeeds" run
+S2=$(last)
+check "uploads edited file" test -f "$S2/camera/a.jpg"
+check "uploads new file" test -f "$S2/sd/new.png"
+check "does not re-upload unchanged" test ! -e "$S2/camera/sub dir"
+check "files.json lists unchanged" has "$S2/files.json" "it's [1] *.jpg"
+check "files.json omits edited" hasnt "$S2/files.json" 'camera/a.jpg'
+check "deleted.json lists deleted" has "$S2/deleted.json" 'say \"hi\".mp4'
+check "deleted.json omits edited" hasnt "$S2/deleted.json" 'camera/a.jpg'
+
+# Third backup: unchanged files still point to where they were uploaded
+check "third run succeeds" run
+S3=$(last)
+check "remembers older uploads" has "$S3/files.json" "\"snapshot\":\"$(basename "$S1")\""
+check "uploads nothing" test ! -e "$S3/camera"
+
+# An incomplete snapshot (no manifest.tsv) is ignored
+mkdir "$TMP/remote/backups/2999-01-01_00-00-00"
+check "run with incomplete snapshot succeeds" run
+S4="$TMP/remote/backups/$(snapshots | tail -n 2 | head -n 1)"
+check "ignores incomplete snapshot" test ! -e "$S4/camera"
+rmdir "$TMP/remote/backups/2999-01-01_00-00-00"
+
+# A missing source must not be read as "everything was deleted"
+before=$(snapshots | wc -l)
+mv "$TMP/sd card" "$TMP/sd gone"
+check "missing source fails" eval '! run'
+check "missing source creates nothing" test "$(snapshots | wc -l)" -eq "$before"
+
+mv "$TMP/sd gone" "$TMP/sd card"
+
+# Wi-Fi only: silently do nothing without Wi-Fi
+sed -i 's/wifi_only=no/wifi_only=yes/' "$TMP/config/sftp.conf"
+before=$(snapshots | wc -l)
+export IP_CMD=false
+check "no wifi exits cleanly" run
+check "no wifi creates nothing" test "$(snapshots | wc -l)" -eq "$before"
+export IP_CMD=no-such-command
+check "missing ip command fails" eval '! run'
+unset IP_CMD
+sed -i 's/wifi_only=yes/wifi_only=no/' "$TMP/config/sftp.conf"
+
+# Once per day
+sed -i 's/once_per_day=no/once_per_day=yes/' "$TMP/config/sftp.conf"
+check "first run of the day" run
+before=$(snapshots | wc -l)
+check "second run of the day exits cleanly" run
+check "second run of the day creates nothing" test "$(snapshots | wc -l)" -eq "$before"
+sed -i 's/once_per_day=yes/once_per_day=no/' "$TMP/config/sftp.conf"
+
+# Only one run at a time; a lock left by a dead process is taken over
+mkdir -p "$TMP/state/lock"; echo $$ >"$TMP/state/lock/pid"
+before=$(snapshots | wc -l)
+check "locked run exits cleanly" run
+check "locked run creates nothing" test "$(snapshots | wc -l)" -eq "$before"
+echo 999999999 >"$TMP/state/lock/pid"
+check "stale lock run succeeds" run
+check "stale lock is taken over" test "$(snapshots | wc -l)" -gt "$before"
+
+exit $FAILED

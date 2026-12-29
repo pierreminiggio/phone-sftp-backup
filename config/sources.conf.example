@@ -1,0 +1,11 @@
+# remote_folder_name=/path/on/phone   (one per line, as many as you want)
+# Names: letters, digits, - and _ only
+
+# Internal storage (after termux-setup-storage)
+internal-camera=$HOME/storage/shared/DCIM
+internal-pictures=$HOME/storage/shared/Pictures
+internal-movies=$HOME/storage/shared/Movies
+
+# SD card (find its ID: readlink ~/storage/external-1)
+sd-camera=/storage/546B-6466/DCIM
+sd-pictures=/storage/546B-6466/Pictures
