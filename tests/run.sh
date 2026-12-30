@@ -183,7 +183,31 @@ check "notification shows snapshot name" has "$NOTIFY_LOG" "$(basename "$(last)"
 rm -f "$NOTIFY_LOG"; export FAIL_AFTER=1; echo x >"$TMP/internal/x.jpg"
 check "interrupted backup fails" eval '! run'
 unset FAIL_AFTER
-check "no success notification when interrupted" test ! -e "$NOTIFY_LOG"
+check "no success notification when interrupted" hasnt "$NOTIFY_LOG" "Backup complete"
+check "notifies the failure" has "$NOTIFY_LOG" "Backup failed"
+check "failure says it will resume" has "$NOTIFY_LOG" "will resume"
+
+rm -f "$NOTIFY_LOG"; mv "$TMP/sd card" "$TMP/sd gone"
+check "unreadable source fails" eval '! run'
+check "failure notification gives the reason" has "$NOTIFY_LOG" "source not readable"
+mv "$TMP/sd gone" "$TMP/sd card"
+
+rm -f "$NOTIFY_LOG"; cp "$TMP/config/sftp.conf" "$TMP/sftp.conf.bak"
+sed -i "s#^remote_dir=.*#remote_dir=/proc/nope#" "$TMP/config/sftp.conf"
+check "server error fails" eval '! run'
+check "server error is notified with its message" grep -qE 'Backup failed|nope' "$NOTIFY_LOG"
+check "server error message is included" has "$NOTIFY_LOG" "/proc/nope"
+cp "$TMP/sftp.conf.bak" "$TMP/config/sftp.conf"
+
+rm -f "$NOTIFY_LOG"; export NOTIFY_FAIL=1 FAIL_AFTER=1; echo y >"$TMP/internal/y.jpg"
+check "failing notification keeps the failure status" eval '! run'
+unset NOTIFY_FAIL FAIL_AFTER
+
+rm -f "$NOTIFY_LOG"; export IP_CMD=false
+sed -i 's/wifi_only=no/wifi_only=yes/' "$TMP/config/sftp.conf"
+check "skipped run exits cleanly" run
+check "skipped run sends no notification" test ! -e "$NOTIFY_LOG"
+unset IP_CMD; cp "$TMP/sftp.conf.bak" "$TMP/config/sftp.conf"
 
 export NOTIFY_FAIL=1
 check "a failing notification does not fail the backup" run

@@ -9,7 +9,29 @@ STATE_DIR=${STATE_DIR:-$ROOT/.state}
 TERMUX_BIN=/data/data/com.termux/files/usr/bin
 [ -d "$TERMUX_BIN" ] && PATH=$TERMUX_BIN:$PATH
 
-die() { echo "error: $*" >&2; exit 1; }
+reason='' work='' lock='' locked=''
+die() { reason=$*; echo "error: $*" >&2; exit 1; }
+
+# --- Notification (needs termux-api, optional) ----------------------------
+notify() { # title, content
+  local cmd=${NOTIFY_CMD:-termux-notification}
+  command -v "$cmd" >/dev/null || return 0
+  # timeout: termux-notification hangs if the Termux:API app is missing
+  timeout 20 "$cmd" --id phone-sftp-backup --title "$1" --content "$2" ||
+    echo "warning: notification failed" >&2
+}
+
+on_exit() {
+  local status=$?
+  if [ "$status" -ne 0 ]; then
+    [ -s "$work/errors" ] && reason="${reason:+$reason: }$(tail -n 1 "$work/errors")"
+    notify "Backup failed" "${reason:-unexpected error (exit $status)}
+The next run will resume or retry"
+  fi
+  [ -z "$work" ] || rm -rf "$work"
+  [ -z "$locked" ] || rm -rf "$lock"
+}
+trap on_exit EXIT
 
 SECONDS=0 # measures the run duration
 
@@ -69,10 +91,10 @@ if ! mkdir "$lock" 2>/dev/null; then
   rm -rf "$lock"
   mkdir "$lock"
 fi
+locked=yes
 echo $$ >"$lock/pid"
 rm -rf "$STATE_DIR"/work.* # left by a killed run
 work=$(mktemp -d "$STATE_DIR/work.XXXXXX")
-trap 'rm -rf "$work" "$lock"' EXIT
 
 # --- List local files -----------------------------------------------------
 # current: size, mtime, absolute path, backup path
@@ -120,7 +142,8 @@ mkdir_parents() { # path: prints a mkdir for each level, ignoring existing ones
   echo "-ls -1 $(q "$remote_dir")/*/manifest.tsv"
   echo "-ls -1 $(q "$remote_dir")/*/plan.tsv"
 } >"$work/list.batch"
-run_sftp "$work/list.batch" >"$work/list" 2>"$work/list.err" || { cat "$work/list.err" >&2; die "cannot connect"; }
+run_sftp "$work/list.batch" >"$work/list" 2>"$work/errors" || { cat "$work/errors" >&2; die "cannot connect"; }
+: >"$work/errors" # only ignored mkdir/ls messages
 
 newest() { # file name regex: newest snapshot folder holding it
   { grep -v '^sftp>' "$work/list" || true; } |
@@ -244,31 +267,25 @@ echo "$snapshot: ${resume:+resuming, }$total files to send"
 
 # sftp echoes each command before running it: turn that into a progress line
 run_sftp "$work/upload.batch" 2>&1 |
-  TOTAL=$total awk '
+  TOTAL=$total ERRORS=$work/errors awk '
     FILENAME == ARGV[1] { name[FNR] = $0; next }
     /^sftp> (re)?put / { n = puts++; if (n >= 1 && n <= ENVIRON["TOTAL"]) { print "[" n "/" ENVIRON["TOTAL"] "] " name[n]; fflush() } next }
     /^sftp> / { next }
     /^remote mkdir .*: Failure\r?$/ { next } # the folder already exists
-    { print | "cat >&2" }
+    { print > ENVIRON["ERRORS"]; print | "cat >&2" }
   ' "$work/progress" -
 
 echo "$today" >"$STATE_DIR/last_success"
 summary="$(wc -l <"$work/upload") uploaded, $(wc -l <"$work/unchanged") unchanged, $(wc -l <"$work/deleted") deleted"
 echo "$snapshot: $summary"
 
-# --- Notification (needs termux-api, optional) ----------------------------
-notify=${NOTIFY_CMD:-termux-notification}
-if command -v "$notify" >/dev/null; then
-  sent=$(SNAPSHOT=$snapshot awk -F '\t' '
-    $3 == ENVIRON["SNAPSHOT"] { b += $1 }
-    END {
-      split("B KB MB GB TB", u, " ")
-      for (i = 1; b >= 1024 && i < 5; i++) b /= 1024
-      printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i]
-    }' "$work/manifest.tsv")
-  # timeout: termux-notification hangs if the Termux:API app is missing
-  timeout 20 "$notify" --id phone-sftp-backup --title "Backup complete" \
-    --content "$summary
+sent=$(SNAPSHOT=$snapshot awk -F '\t' '
+  $3 == ENVIRON["SNAPSHOT"] { b += $1 }
+  END {
+    split("B KB MB GB TB", u, " ")
+    for (i = 1; b >= 1024 && i < 5; i++) b /= 1024
+    printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i]
+  }' "$work/manifest.tsv")
+notify "Backup complete" "$summary
 $sent sent in $((SECONDS / 60))m $((SECONDS % 60))s
-$snapshot" || echo "warning: notification failed" >&2
-fi
+$snapshot"
