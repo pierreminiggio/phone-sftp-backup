@@ -18,6 +18,13 @@ check() { # description, command...
 }
 has() { grep -qF -- "$2" "$1"; }
 hasnt() { [ -f "$1" ] && ! grep -qF -- "$2" "$1"; }
+cat >"$TMP/notify" <<'F'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$NOTIFY_LOG"
+[ -z "${NOTIFY_FAIL:-}" ]
+F
+chmod +x "$TMP/notify"
+export NOTIFY_CMD="$TMP/notify" NOTIFY_LOG="$TMP/notifications"
 run() {
   sleep 1 # snapshot names have a one second resolution
   SFTP_DIRECT_SERVER=$SERVER CONFIG_DIR="$TMP/config" STATE_DIR="$TMP/state" bash "$ROOT/backup.sh" >"$TMP/log" 2>&1
@@ -163,5 +170,25 @@ check "removes leftover work folders" test ! -e "$TMP/state/work.leftover"
 check "run after a resume starts a new snapshot" run
 check "new snapshot" test "$(last)" != "$R"
 check "resumed files are remembered" has "$(last)/files.json" "big.mp4"
+
+# --- Notification when a backup completes -----------------------------------
+rm -f "$NOTIFY_LOG"; echo 12345 >"$TMP/internal/notify.jpg"
+check "backup with notification succeeds" run
+check "notifies the conclusion" has "$NOTIFY_LOG" "1 uploaded, "
+check "notification has title" has "$NOTIFY_LOG" "Backup complete"
+check "notification shows uploaded size" has "$NOTIFY_LOG" "6 B sent"
+check "notification shows duration" grep -qE 'in [0-9]+m [0-9]+s' "$NOTIFY_LOG"
+check "notification shows snapshot name" has "$NOTIFY_LOG" "$(basename "$(last)")"
+
+rm -f "$NOTIFY_LOG"; export FAIL_AFTER=1; echo x >"$TMP/internal/x.jpg"
+check "interrupted backup fails" eval '! run'
+unset FAIL_AFTER
+check "no success notification when interrupted" test ! -e "$NOTIFY_LOG"
+
+export NOTIFY_FAIL=1
+check "a failing notification does not fail the backup" run
+unset NOTIFY_FAIL
+export NOTIFY_CMD=no-such-command
+check "works without termux-api" run
 
 exit $FAILED

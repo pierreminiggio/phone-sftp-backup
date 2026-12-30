@@ -11,6 +11,8 @@ TERMUX_BIN=/data/data/com.termux/files/usr/bin
 
 die() { echo "error: $*" >&2; exit 1; }
 
+SECONDS=0 # measures the run duration
+
 # --- Config ---------------------------------------------------------------
 host='' user='' port=22 identity_file='' remote_dir='' wifi_only=yes once_per_day=yes
 names=() paths=()
@@ -251,4 +253,22 @@ run_sftp "$work/upload.batch" 2>&1 |
   ' "$work/progress" -
 
 echo "$today" >"$STATE_DIR/last_success"
-echo "$snapshot: $(wc -l <"$work/upload") uploaded, $(wc -l <"$work/unchanged") unchanged, $(wc -l <"$work/deleted") deleted"
+summary="$(wc -l <"$work/upload") uploaded, $(wc -l <"$work/unchanged") unchanged, $(wc -l <"$work/deleted") deleted"
+echo "$snapshot: $summary"
+
+# --- Notification (needs termux-api, optional) ----------------------------
+notify=${NOTIFY_CMD:-termux-notification}
+if command -v "$notify" >/dev/null; then
+  sent=$(SNAPSHOT=$snapshot awk -F '\t' '
+    $3 == ENVIRON["SNAPSHOT"] { b += $1 }
+    END {
+      split("B KB MB GB TB", u, " ")
+      for (i = 1; b >= 1024 && i < 5; i++) b /= 1024
+      printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i]
+    }' "$work/manifest.tsv")
+  # timeout: termux-notification hangs if the Termux:API app is missing
+  timeout 20 "$notify" --id phone-sftp-backup --title "Backup complete" \
+    --content "$summary
+$sent sent in $((SECONDS / 60))m $((SECONDS % 60))s
+$snapshot" || echo "warning: notification failed" >&2
+fi

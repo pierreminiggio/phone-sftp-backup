@@ -8,17 +8,18 @@ use it everywhere `backup-redmi10c` appears, and redo all the steps with that ph
 
 ## 1. Phone: apps and Android settings
 
-Install from GitHub (all from the same source): Termux and Termux:Boot
-(github.com/termux/termux-app/releases, github.com/termux/termux-boot/releases).
+Install from GitHub (all from the same source): Termux, Termux:Boot and Termux:API
+(github.com/termux/termux-app/releases, github.com/termux/termux-boot/releases,
+github.com/termux/termux-api/releases).
 
-For both apps (Xiaomi): enable **Autostart**, set battery saver to **No restrictions**.
+For all three apps (Xiaomi): enable **Autostart**, set battery saver to **No restrictions**.
 Open Termux:Boot once.
 
 ## 2. Phone: packages, storage, key
 
 ```bash
 pkg update && pkg upgrade
-pkg install git openssh iproute2 cronie termux-services
+pkg install git openssh iproute2 cronie termux-services termux-api
 termux-setup-storage
 ls ~/.ssh/backup.pub || ssh-keygen -t ed25519 -N "" -f ~/.ssh/backup
 cat ~/.ssh/backup.pub

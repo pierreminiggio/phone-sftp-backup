@@ -20,6 +20,9 @@ Cron (`crontab -e`), checks every hour:
 
 While uploading, it prints one `[sent/total] file` line per file.
 
+When a backup completes, an Android notification shows the counts, size sent and duration
+(needs the Termux:API app and `pkg install termux-api`; skipped otherwise).
+
 It exits silently without Wi-Fi, if already done today, or if already running.
 
 ## On the server
