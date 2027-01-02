@@ -4,7 +4,7 @@ Incremental backup of an Android phone to an SFTP server, from Termux.
 
 ## Offloading the server
 
-The companion project **sftp-phone-backup-offloader-and-manager** moves the backups to a
+The companion project [phone-sftp-backup-offloader-and-manager](https://github.com/pierreminiggio/phone-sftp-backup-offloader-and-manager) moves the backups to a
 computer and frees the server. A change in one project can affect the other: see
 [AGENTS.md](AGENTS.md).
 

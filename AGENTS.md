@@ -4,8 +4,8 @@
 phone-sftp-backup: incremental backup of an Android phone (Termux) to an SFTP server.
 Bash only, plus OpenSSH and iproute2. Do not add runtimes or libraries.
 
-## Companion project: sftp-phone-backup-offloader-and-manager
-It runs on a computer, downloads the snapshots and removes them from the server.
+## Companion project: phone-sftp-backup-offloader-and-manager
+[phone-sftp-backup-offloader-and-manager](https://github.com/pierreminiggio/phone-sftp-backup-offloader-and-manager) runs on a computer, downloads the snapshots and removes them from the server.
 **Any change to either project: check how it affects the other**, and update both docs
 if needed. The contract:
 
