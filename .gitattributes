@@ -1,0 +1,2 @@
+# Git for Windows must not turn these into CRLF: bash would fail
+*.sh text eol=lf

@@ -113,6 +113,11 @@ Add:
 
 Reboot and unlock the phone. Check later with `cat ~/backup.log`.
 
+## 7. Optional: free the server
+
+To move the backups to a computer, install **sftp-phone-backup-offloader-and-manager**
+and follow its INSTALL.md. It adds a second key to this phone's server user.
+
 ## Update
 
 ```bash

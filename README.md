@@ -2,6 +2,12 @@
 
 Incremental backup of an Android phone to an SFTP server, from Termux.
 
+## Offloading the server
+
+The companion project **sftp-phone-backup-offloader-and-manager** moves the backups to a
+computer and frees the server. A change in one project can affect the other: see
+[AGENTS.md](AGENTS.md).
+
 ## Install
 
 See [INSTALL.md](INSTALL.md) for the phone and server setup.
@@ -39,7 +45,9 @@ phone-backups/
 
 - A file is unchanged if it has the same folder name, relative path, size and modification date.
   A renamed or moved file is uploaded again.
-- **Do not delete old snapshots**: newer ones refer to files stored in them.
+- **Do not delete old snapshots by hand**: newer ones refer to files stored in them. The
+  offloader removes them safely, after archiving them, and keeps the newest
+  `manifest.tsv`.
 - Hidden files and folders, and names with control characters, are skipped.
 - Removing a source from the config lists its files as deleted.
 - A `.partial` folder is an interrupted upload. The next run resumes it: complete files are

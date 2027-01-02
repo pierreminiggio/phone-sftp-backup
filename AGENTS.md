@@ -4,6 +4,21 @@
 phone-sftp-backup: incremental backup of an Android phone (Termux) to an SFTP server.
 Bash only, plus OpenSSH and iproute2. Do not add runtimes or libraries.
 
+## Companion project: sftp-phone-backup-offloader-and-manager
+It runs on a computer, downloads the snapshots and removes them from the server.
+**Any change to either project: check how it affects the other**, and update both docs
+if needed. The contract:
+
+- Snapshot folders are named `YYYY-MM-DD_HH-MM-SS`, with `.partial` while uploading.
+- A finished snapshot has a `manifest.tsv` (size, mtime, snapshot holding the file,
+  backup path).
+- After an offload, the server only holds the newest `manifest.tsv` (plus uploads in
+  progress). The phone must not need any other old file on the server.
+- Only snapshot folders are touched by the offloader.
+
+Its tests run this project's `backup.sh`: after changing it, run `bash tests/run.sh`
+in the offloader too.
+
 ## Development: TDD, mandatory
 Every feature and every bugfix:
 
