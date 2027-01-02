@@ -16,6 +16,9 @@ if needed. The contract:
   progress). The phone must not need any other old file on the server.
 - Only snapshot folders are touched by the offloader.
 
+Its manager web page also reads `manifest.tsv` from the archive, for file dates and for
+what is still on the phone.
+
 Its tests run this project's `backup.sh`: after changing it, run `bash tests/run.sh`
 in the offloader too.
 
